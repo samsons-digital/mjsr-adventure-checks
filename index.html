@@ -283,13 +283,6 @@
   .sub-filter-bar { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; align-items: center; }
   .sub-filter-bar select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: white; }
   .sub-filter-bar input[type=date] { padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: white; }
-  .pin-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 999; display: flex; align-items: center; justify-content: center; }
-  .pin-box { background: white; border-radius: 12px; padding: 32px; width: 300px; text-align: center; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
-  .pin-box h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; color: var(--navy); }
-  .pin-box p { font-size: 12px; color: var(--text-muted); margin-bottom: 16px; }
-  .pin-box input { width: 100%; padding: 12px; border: 2px solid var(--border); border-radius: 8px; font-size: 20px; text-align: center; letter-spacing: 8px; margin-bottom: 12px; }
-  .pin-box input:focus { outline: none; border-color: var(--navy); }
-  .pin-error { color: var(--red); font-size: 12px; margin-bottom: 10px; display: none; }
   .edit-row-form { background: #FFFDE7; border: 1px solid #FDD835; border-radius: 8px; padding: 16px; margin-top: 12px; display: none; }
   .edit-row-form.open { display: block; }
 </style>
@@ -822,14 +815,7 @@
     <div class="card-header" style="background:linear-gradient(135deg,#37474F,#546E7A);">📝 Submissions Log — All Activities</div>
     <div class="card-body">
 
-      <div id="sub-locked" style="text-align:center;padding:40px 20px;">
-        <div style="font-size:48px;margin-bottom:12px;">🔒</div>
-        <div style="font-size:16px;font-weight:700;color:var(--navy);margin-bottom:8px;">Protected Area</div>
-        <div style="font-size:13px;color:var(--text-muted);margin-bottom:20px;">Enter your PIN to access and edit submission logs.</div>
-        <button onclick="showSubPinOverlay()" style="padding:10px 24px;background:var(--navy);color:white;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;">🔓 Enter PIN</button>
-      </div>
-
-      <div id="sub-content" style="display:none;">
+      <div id="sub-content">
 
         <div class="sub-filter-bar">
           <select id="sub-filter-activity" onchange="renderSubLog()">
@@ -847,7 +833,6 @@
           <input type="date" id="sub-filter-from" onchange="renderSubLog()" placeholder="From date">
           <input type="date" id="sub-filter-to" onchange="renderSubLog()" placeholder="To date">
           <button onclick="loadSubmissionsLog()" style="padding:7px 14px;background:var(--navy);color:white;border:none;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;">🔄 Refresh</button>
-          <button onclick="lockSubmissions()" style="padding:7px 14px;background:#455A64;color:white;border:none;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;">🔒 Lock</button>
         </div>
 
         <div id="sub-table-wrap" style="overflow-x:auto;">
@@ -882,21 +867,9 @@
   </div>
 </div>
 
-<!-- PIN OVERLAY -->
-<div id="pin-overlay" class="pin-overlay" style="display:none;">
-  <div class="pin-box">
-    <div style="font-size:32px;margin-bottom:8px;">🔐</div>
-    <h3>Enter PIN</h3>
-    <p>This area is restricted to authorised managers only.</p>
-    <input type="password" id="pin-input" maxlength="4" placeholder="••••" oninput="if(this.value.length===4) verifyPin()">
-    <div id="pin-error" class="pin-error">❌ Incorrect PIN. Try again.</div>
-    <button onclick="verifyPin()" style="width:100%;padding:10px;background:var(--navy);color:white;border:none;border-radius:6px;font-size:14px;font-weight:700;cursor:pointer;">Unlock</button>
-    <button onclick="closePinOverlay()" style="width:100%;padding:8px;background:none;color:var(--text-muted);border:none;font-size:12px;cursor:pointer;margin-top:8px;">Cancel</button>
-  </div>
-</div>
-
 </main>
 
+<script src="/mjsr-staff-login/signin.js"></script>
 <script>
 // ── CONFIG ─────────────────────────────────────────────────
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz5Ul6VqHbwlkUg16ymnVpQaukjVh30NTokPceAafmPnjhHnsOZSGw70PMzdESLN3KE2g/exec";
@@ -1039,8 +1012,10 @@ const CL_STORAGE = [
 // ── INIT ───────────────────────────────────────────────────
 
 window.certsCache = [];
+let me = { name: "", level: "staff" }, sending = false;
+const isManager = () => me.level === "manager";
 
-function init() {
+async function init() {
   const now = new Date();
   const dateStr = now.toLocaleDateString("en-GB", { weekday:"long", day:"2-digit", month:"long", year:"numeric" });
   document.querySelectorAll("[id$='-date-display']").forEach(el => el.textContent = dateStr);
@@ -1059,7 +1034,25 @@ function init() {
   renderCheckGrid("cl-groundbag2", CL_GROUNDBAG.map(c => ({ id: c.id + "_s2", label: c.label })));
   renderCheckGrid("cl-storage",    CL_STORAGE);
 
+  me = await Staff.ready("mjsr-adventure-checks");
+  fillNames();
+  document.getElementById("edit-by").value = me.name;
+  document.getElementById("edit-by").readOnly = true;   // the script writes the signed-in name
   loadDashboard();
+}
+
+function fillNames() {   // your own name is filled in
+  ["zl-op", "gs-op", "ss-op", "cl-op", "inc-reporter"].forEach(id => { const el = document.getElementById(id); if (!el.value) el.value = me.name; });
+}
+
+// After a check is saved the form is empty again, so the same check can not be sent twice.
+function clearForm(panelId) {
+  const p = document.getElementById(panelId);
+  if (panelId === "panel-zipline" && rainOverrideActive) toggleRainOverride();
+  p.querySelectorAll("input,select,textarea").forEach(el => { if (el.type === "checkbox") el.checked = false; else el.value = ""; });
+  p.querySelectorAll(".check-item").forEach(el => el.classList.remove("checked", "failed"));
+  p.querySelectorAll(".yn-group").forEach(g => setYN(g.querySelector(".yn-btn.no"), "NO"));
+  fillNames();
 }
 
 function renderCheckGrid(containerId, items) {
@@ -1134,12 +1127,10 @@ function showPanel(name) {
 // ── SUBMIT HELPERS ─────────────────────────────────────────
 
 async function postData(payload) {
-  const r = await fetch(SCRIPT_URL, {
-    method: "POST",
-    body: JSON.stringify(payload),
-    headers: { "Content-Type": "text/plain" }
-  });
-  return r.json();
+  if (/^get/.test(payload.action)) return Staff.post(SCRIPT_URL, payload);
+  if (sending) return { success: false, error: "Please wait, still sending." };
+  sending = true;
+  try { return await Staff.post(SCRIPT_URL, payload); } finally { sending = false; }
 }
 
 function showBanner(bannerId, type, msg) {
@@ -1257,11 +1248,12 @@ async function submitZipline() {
     if (res.success) {
       const isOK = res.status.includes("ALL CLEAR");
       const rainNote = rainOverrideActive ? "<br>🌧️ Cable test marked N/A due to rain — no alert sent for ZL39/ZL40." : "";
+      clearForm("panel-zipline");
       showBanner("zl-status-banner", isOK ? "success" : "warning",
         isOK ? `✅ All checks passed! Zipline check submitted successfully.${rainNote}`
               : `⚠️ Submitted with ${res.missed.length} missed/failed item(s): <strong>${res.missed.join(", ")}</strong><br>SNR Tech Manager has been notified.${rainNote}`);
     } else { showBanner("zl-status-banner","error","❌ Submission failed: " + (res.error || "Unknown error")); }
-  } catch (e) { showBanner("zl-status-banner","error","❌ Network error. Check connection and try again."); }
+  } catch (e) { showBanner("zl-status-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { setLoading("zl-submit-btn", false); btn.innerHTML = "🪂 Submit Zipline Daily Check"; }
 }
 
@@ -1298,11 +1290,12 @@ async function submitGiantSwing() {
     const res = await postData(payload);
     if (res.success) {
       const isOK = res.status.includes("ALL CLEAR");
+      clearForm("panel-giant");
       showBanner("gs-status-banner", isOK ? "success" : "warning",
         isOK ? "✅ All checks passed! Giant Swing check submitted successfully."
               : `⚠️ Submitted with ${res.missed.length} missed/failed item(s): <strong>${res.missed.join(", ")}</strong><br>SNR Tech Manager has been notified.`);
     } else { showBanner("gs-status-banner","error","❌ Submission failed: " + (res.error || "Unknown error")); }
-  } catch (e) { showBanner("gs-status-banner","error","❌ Network error. Check connection and try again."); }
+  } catch (e) { showBanner("gs-status-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { setLoading("gs-submit-btn", false); btn.innerHTML = "🌀 Submit Giant Swing Daily Check"; }
 }
 
@@ -1339,11 +1332,12 @@ async function submitSlingshot() {
     const res = await postData(payload);
     if (res.success) {
       const isOK = res.status.includes("ALL CLEAR");
+      clearForm("panel-slingshot");
       showBanner("ss-status-banner", isOK ? "success" : "warning",
         isOK ? "✅ All checks passed! Slingshot check submitted successfully."
               : `⚠️ Submitted with ${res.missed.length} missed/failed item(s): <strong>${res.missed.join(", ")}</strong><br>SNR Tech Manager has been notified.`);
     } else { showBanner("ss-status-banner","error","❌ Submission failed: " + (res.error || "Unknown error")); }
-  } catch (e) { showBanner("ss-status-banner","error","❌ Network error. Check connection and try again."); }
+  } catch (e) { showBanner("ss-status-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { setLoading("ss-submit-btn", false); btn.innerHTML = "🚀 Submit Slingshot Daily Check"; }
 }
 
@@ -1383,9 +1377,10 @@ async function submitIncident() {
   try {
     const res = await postData(payload);
     if (res.success) {
+      clearForm("panel-incident");
       showBanner("inc-status-banner","warning","🚨 Incident logged and SNR Tech Manager notified by email immediately.");
     } else { showBanner("inc-status-banner","error","❌ " + (res.error || "Submission failed.")); }
-  } catch (e) { showBanner("inc-status-banner","error","❌ Network error. Try again."); }
+  } catch (e) { showBanner("inc-status-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { setLoading("inc-submit-btn", false); btn.innerHTML = "🚨 Submit Incident Report"; }
 }
 
@@ -1427,7 +1422,7 @@ function renderCertTable() {
       <td>${pill}</td>
       <td>${c.inspectorName || "—"}</td>
       <td>${c.nextInspectionDue || "—"}</td>
-      <td><button onclick="openEditForm('${c.certId}')" style="padding:4px 10px;border:1px solid var(--navy);border-radius:4px;background:white;color:var(--navy);cursor:pointer;font-size:11px;font-weight:600;">✏️ Update</button></td>
+      <td><button ${isManager() ? "" : "hidden"} onclick="openEditForm('${c.certId}')" style="padding:4px 10px;border:1px solid var(--navy);border-radius:4px;background:white;color:var(--navy);cursor:pointer;font-size:11px;font-weight:600;">✏️ Update</button></td>
     </tr>`;
   }).join("");
 
@@ -1512,7 +1507,7 @@ async function saveCertification() {
       await loadCertifications();
       setTimeout(() => document.getElementById("cert-edit-form").classList.remove("open"), 2000);
     } else { showBanner("cert-status-banner","error","❌ " + (res.error || "Update failed.")); }
-  } catch (e) { showBanner("cert-status-banner","error","❌ Network error."); }
+  } catch (e) { showBanner("cert-status-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { setLoading("cert-save-btn", false); btn.innerHTML = "💾 Save Certification Update"; }
 }
 
@@ -1556,11 +1551,12 @@ async function submitChairlift() {
     const res = await postData(payload);
     if (res.success) {
       const isOK = res.status.includes("ALL CLEAR");
+      clearForm("panel-chairlift");
       showBanner("cl-status-banner", isOK ? "success" : "warning",
         isOK ? "✅ All checks passed! Chairlift Rescue Equipment check submitted successfully."
               : `⚠️ Submitted with ${res.missed.length} missed/failed item(s): <strong>${res.missed.join(", ")}</strong><br>SNR Tech Manager has been notified.`);
     } else { showBanner("cl-status-banner","error","❌ Submission failed: " + (res.error || "Unknown error")); }
-  } catch (e) { showBanner("cl-status-banner","error","❌ Network error. Check connection and try again."); }
+  } catch (e) { showBanner("cl-status-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { btn.disabled = false; btn.innerHTML = "🚡 Submit Chairlift Rescue Equipment Check"; }
 }
 
@@ -1599,7 +1595,7 @@ async function loadDashboard() {
   try {
     const res = await postData({ action: "getDashboard" });
     const data = res;
-    if (!data.success) return;
+    if (!data.success) throw new Error(data.error);
 
     const activities = [
       { key: "zipline",    tileId: "tile-zipline",   statusId: "t-zl-status", opId: "t-zl-op", timeId: "t-zl-time", anomId: "t-zl-anomaly", missId: "t-zl-missed", linkId: "t-zl-link", bTotal: "b-zl-total", bClear: "b-zl-clear", bAction: "b-zl-action", bLast: "b-zl-last", bOp: "b-zl-op" },
@@ -1694,7 +1690,7 @@ async function loadDashboard() {
       banner.style.display = "block";
     }
   } catch (e) {
-    // Dashboard load failed silently
+    ["t-zl-status","t-gs-status","t-ss-status","t-cl-status"].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = "Could not load. Please press Refresh."; });
   }
 }
 
@@ -1705,43 +1701,9 @@ function setText(id, val) {
 
 // ── SUBMISSIONS LOG ────────────────────────────────────────
 
-const SUB_PIN = "1234";
-let subUnlocked = false;
-let subLogCache = [];
+let subLogCache = [], subEditWas = "";
 
-function initSubmissionsPanel() {
-  if (subUnlocked) {
-    loadSubmissionsLog();
-  }
-  // Always show lock state on first visit — unlock on PIN
-}
-
-function showSubPinOverlay() {
-  document.getElementById("pin-input").value = "";
-  document.getElementById("pin-error").style.display = "none";
-  document.getElementById("pin-overlay").style.display = "flex";
-  setTimeout(() => document.getElementById("pin-input").focus(), 100);
-}
-
-function closePinOverlay() {
-  document.getElementById("pin-overlay").style.display = "none";
-}
-
-function verifyPin() {
-  const entered = document.getElementById("pin-input").value;
-  if (entered === SUB_PIN) {
-    subUnlocked = true;
-    closePinOverlay();
-    document.getElementById("sub-locked").style.display = "none";
-    document.getElementById("sub-content").style.display = "block";
-    loadSubmissionsLog().then(() => {
-      if (pendingSubActivity) applyPendingSubFilter();
-    });
-  } else {
-    document.getElementById("pin-error").style.display = "block";
-    document.getElementById("pin-input").value = "";
-  }
-}
+function initSubmissionsPanel() { return loadSubmissionsLog(); }
 
 function applyPendingSubFilter() {
   if (!pendingSubActivity) return;
@@ -1760,13 +1722,6 @@ function applyPendingSubFilter() {
   pendingSubActivity = null;
 }
 
-function lockSubmissions() {
-  subUnlocked = false;
-  document.getElementById("sub-locked").style.display = "block";
-  document.getElementById("sub-content").style.display = "none";
-  document.getElementById("sub-edit-form").classList.remove("open");
-}
-
 // Called from dashboard tile View Log button
 let pendingSubActivity = null;
 
@@ -1781,13 +1736,7 @@ function openSubmissionsFromTile(activity) {
     if (t.textContent.includes("Submissions")) t.classList.add("active");
   });
 
-  if (subUnlocked) {
-    // Already unlocked — apply filter directly
-    applyPendingSubFilter();
-  } else {
-    // Show PIN overlay — after unlock will apply filter
-    showSubPinOverlay();
-  }
+  loadSubmissionsLog().then(applyPendingSubFilter);
 }
 
 async function loadSubmissionsLog() {
@@ -1839,7 +1788,7 @@ function renderSubLog() {
         <td style="font-weight:700;color:${r.status && r.status.includes("ALL CLEAR") ? "#2E7D32" : "#E65100"}">${r.status || "—"}</td>
         <td style="color:#B71C1C;font-weight:600;">${r.missed || "—"}</td>
         <td style="max-width:200px;white-space:normal;">${r.comments || "—"}</td>
-        <td><button class="sub-edit-btn" onclick='openSubEdit(${JSON.stringify(r)})'>✏️ Edit</button></td>
+        <td><button ${isManager() ? "" : "hidden"} class="sub-edit-btn" onclick="openSubEdit(subLogCache[${subLogCache.indexOf(r)}])">✏️ Edit</button></td>
       </tr>`).join("")}
     </tbody>
   </table>`;
@@ -1848,6 +1797,7 @@ function renderSubLog() {
 }
 
 function openSubEdit(r) {
+  subEditWas = (r.status || "") + "|" + (r.missed || "");
   document.getElementById("sub-edit-key").value    = r.sheetKey;
   document.getElementById("sub-edit-row").value    = r.rowIndex;
   document.getElementById("sub-edit-op").value     = r.operator || "";
@@ -1880,6 +1830,7 @@ async function saveSubEdit() {
     missed:     document.getElementById("sub-edit-missed").value,
     status:     document.getElementById("sub-edit-status").value,
     editReason: reason,
+    was: subEditWas,
   };
 
   const btn = document.querySelector("#sub-edit-form button");
@@ -1892,7 +1843,7 @@ async function saveSubEdit() {
       await loadSubmissionsLog();
       setTimeout(() => document.getElementById("sub-edit-form").classList.remove("open"), 1500);
     } else { showBanner("sub-edit-banner","error","❌ " + (res.error || "Save failed.")); }
-  } catch (e) { showBanner("sub-edit-banner","error","❌ Network error."); }
+  } catch (e) { showBanner("sub-edit-banner","error","❌ No connection. Not saved. Please try again."); }
   finally { btn.disabled = false; btn.textContent = "💾 Save Changes"; }
 }
 
